@@ -1,4 +1,4 @@
-import type { SkillEdge, SkillMeta } from "../../src/skills/types";
+import type { SkillEdge, SkillMeta } from "../../../src/skills/types";
 
 export type GraphNode = {
   id: string;
