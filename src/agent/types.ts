@@ -5,6 +5,7 @@ export type Message = ModelMessage;
 export type AgentRequest = {
   messages: Message[];
   skillId?: string;
+  pageUrl?: string;
 };
 
 export type AgentResponse = {

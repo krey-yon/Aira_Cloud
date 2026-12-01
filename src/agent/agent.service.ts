@@ -43,6 +43,7 @@ export class AgentService {
     const planned = planSkills({
       text: userText,
       skillId: pinned,
+      pageUrl: request.pageUrl,
       catalog,
     });
 
@@ -70,7 +71,7 @@ export class AgentService {
       },
     };
 
-    const instructions = [
+    const baseInstructions = [
       CORE_PREAMBLE,
       `# Plan\n${planned.plan}\nActive skills: ${planned.skillIds.join(", ")}`,
       skillBlocks,
@@ -79,11 +80,17 @@ export class AgentService {
     ].join("\n\n");
 
     const result = await this.llm.generate({
-      instructions,
+      instructions: baseInstructions,
       messages: request.messages,
       tools,
       maxSteps: planned.maxSteps,
       hooks: wrappedHooks,
+      prepareStep: ({ stepNumber }) => {
+        if (stepNumber === 0) return undefined;
+        const memory = artifacts.toPromptBlock();
+        if (!memory) return undefined;
+        return { instructions: `${baseInstructions}\n\n${memory}` };
+      },
     });
 
     const toolCalls = result.steps.flatMap((step) =>

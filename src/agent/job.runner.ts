@@ -191,6 +191,7 @@ export class JobRunner {
     try {
       const request: AgentRequest = {
         skillId: job.skillId,
+        pageUrl: job.pageContext?.url,
         messages: [
           {
             role: "user",
