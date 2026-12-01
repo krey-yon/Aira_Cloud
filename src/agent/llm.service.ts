@@ -48,9 +48,10 @@ export class LlmService {
       tools: params.tools,
       stopWhen: isStepCount(params.maxSteps ?? 5),
       onStepFinish: (step) => {
+        const reasoning: unknown = step.reasoning;
         const thinking =
           (typeof step.reasoningText === "string" && step.reasoningText.trim()) ||
-          (typeof step.reasoning === "string" && step.reasoning.trim()) ||
+          (typeof reasoning === "string" && reasoning.trim()) ||
           "";
         if (thinking) params.hooks?.onThinking?.(thinking.slice(0, 2000));
 
