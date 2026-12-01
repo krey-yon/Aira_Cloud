@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 
 import { config } from "../config";
 import { createSingleton, openSqlite } from "../persist/sqlite";
+import { ResilientAnimeStore } from "./anime.fallback-store";
 import { parseReleaseAt, RETRY_AFTER_MS } from "./anime.schedule";
 
 export type AnimeKind = "anime" | "manhwa";
@@ -49,6 +50,27 @@ export type AnimeTrackerPatch = Partial<
   >
 >;
 
+export type AnimeStoreApi = {
+  create(input: AnimeTrackerInput): Promise<AnimeTracker>;
+  get(id: string): Promise<AnimeTracker | undefined>;
+  list(opts?: {
+    status?: AnimeTrackerStatus;
+    clientId?: string;
+    limit?: number;
+  }): Promise<AnimeTracker[]>;
+  due(now?: number): Promise<AnimeTracker[]>;
+  update(id: string, patch: AnimeTrackerPatch): Promise<AnimeTracker | undefined>;
+  delete(id: string): Promise<boolean>;
+};
+
+/** Input validation error — never triggers Redis -> SQLite fallback pinning. */
+export class AnimeValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AnimeValidationError";
+  }
+}
+
 type AnimeRow = {
   id: string;
   title: string;
@@ -91,11 +113,11 @@ function rowToTracker(row: AnimeRow): AnimeTracker {
 
 function requireUrl(value: string, field: string): string {
   const trimmed = value.trim();
-  if (!trimmed) throw new Error(`${field} is required`);
+  if (!trimmed) throw new AnimeValidationError(`${field} is required`);
   try {
     new URL(trimmed);
   } catch {
-    throw new Error(`${field} must be a valid URL`);
+    throw new AnimeValidationError(`${field} must be a valid URL`);
   }
   return trimmed;
 }
@@ -103,7 +125,7 @@ function requireUrl(value: string, field: string): string {
 function requireKind(kind: string | undefined): AnimeKind {
   const value = (kind ?? "anime").trim();
   if (value !== "anime" && value !== "manhwa") {
-    throw new Error('kind must be "anime" or "manhwa"');
+    throw new AnimeValidationError('kind must be "anime" or "manhwa"');
   }
   return value;
 }
@@ -111,12 +133,70 @@ function requireKind(kind: string | undefined): AnimeKind {
 function requireEpisode(episode: number | undefined): number {
   const value = episode ?? 1;
   if (!Number.isInteger(value) || value < 1) {
-    throw new Error("episode must be an integer >= 1");
+    throw new AnimeValidationError("episode must be an integer >= 1");
   }
   return value;
 }
 
-export class AnimeStore {
+function parseReleaseAtValidated(releaseAt: string): number {
+  try {
+    return parseReleaseAt(releaseAt);
+  } catch (err) {
+    throw new AnimeValidationError(err instanceof Error ? err.message : String(err));
+  }
+}
+
+export function buildNewTracker(input: AnimeTrackerInput): AnimeTracker {
+  const title = input.title.trim();
+  if (!title) throw new AnimeValidationError("title is required");
+  const imageUrl = requireUrl(input.imageUrl, "imageUrl");
+  const kind = requireKind(input.kind);
+  const episode = requireEpisode(input.episode);
+  const nextReleaseAt = parseReleaseAtValidated(input.releaseAt);
+  const now = Date.now();
+  return {
+    id: newAnimeId(),
+    title,
+    imageUrl,
+    kind,
+    episode,
+    nextReleaseAt,
+    recurrenceDays: 7,
+    status: "active",
+    clientId: input.clientId,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function applyTrackerPatch(
+  current: AnimeTracker,
+  patch: AnimeTrackerPatch,
+): AnimeTracker {
+  return {
+    ...current,
+    title: patch.title?.trim() || current.title,
+    imageUrl:
+      patch.imageUrl !== undefined
+        ? requireUrl(patch.imageUrl, "imageUrl")
+        : current.imageUrl,
+    kind: patch.kind !== undefined ? requireKind(patch.kind) : current.kind,
+    episode:
+      patch.episode !== undefined ? requireEpisode(patch.episode) : current.episode,
+    nextReleaseAt: patch.nextReleaseAt ?? current.nextReleaseAt,
+    status: patch.status ?? current.status,
+    lastNotifiedAt:
+      "lastNotifiedAt" in patch ? patch.lastNotifiedAt : current.lastNotifiedAt,
+    lastError: "lastError" in patch ? patch.lastError : current.lastError,
+    lastAttemptAt:
+      "lastAttemptAt" in patch ? patch.lastAttemptAt : current.lastAttemptAt,
+    clientId: "clientId" in patch ? patch.clientId : current.clientId,
+    updatedAt: Date.now(),
+  };
+}
+
+/** SQLite-backed store for fallback and local runs without Redis. */
+export class SqliteAnimeStore implements AnimeStoreApi {
   private readonly db: Database;
 
   constructor(dbPath = config.animeDbPath) {
@@ -143,27 +223,8 @@ export class AnimeStore {
     `);
   }
 
-  create(input: AnimeTrackerInput): AnimeTracker {
-    const title = input.title.trim();
-    if (!title) throw new Error("title is required");
-    const imageUrl = requireUrl(input.imageUrl, "imageUrl");
-    const kind = requireKind(input.kind);
-    const episode = requireEpisode(input.episode);
-    const nextReleaseAt = parseReleaseAt(input.releaseAt);
-    const now = Date.now();
-    const record: AnimeTracker = {
-      id: newAnimeId(),
-      title,
-      imageUrl,
-      kind,
-      episode,
-      nextReleaseAt,
-      recurrenceDays: 7,
-      status: "active",
-      clientId: input.clientId,
-      createdAt: now,
-      updatedAt: now,
-    };
+  async create(input: AnimeTrackerInput): Promise<AnimeTracker> {
+    const record = buildNewTracker(input);
     this.db
       .query(
         `INSERT INTO anime_trackers (
@@ -188,18 +249,18 @@ export class AnimeStore {
     return record;
   }
 
-  get(id: string): AnimeTracker | undefined {
+  async get(id: string): Promise<AnimeTracker | undefined> {
     const row = this.db.query(`SELECT * FROM anime_trackers WHERE id = ?`).get(id) as
       | AnimeRow
       | null;
     return row ? rowToTracker(row) : undefined;
   }
 
-  list(opts?: {
+  async list(opts?: {
     status?: AnimeTrackerStatus;
     clientId?: string;
     limit?: number;
-  }): AnimeTracker[] {
+  }): Promise<AnimeTracker[]> {
     const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 200);
     const clauses: string[] = [];
     const params: (string | number)[] = [];
@@ -220,7 +281,7 @@ export class AnimeStore {
     return rows.map(rowToTracker);
   }
 
-  due(now = Date.now()): AnimeTracker[] {
+  async due(now = Date.now()): Promise<AnimeTracker[]> {
     const retryCutoff = now - RETRY_AFTER_MS;
     const rows = this.db
       .query(
@@ -234,29 +295,13 @@ export class AnimeStore {
     return rows.map(rowToTracker);
   }
 
-  update(id: string, patch: AnimeTrackerPatch): AnimeTracker | undefined {
-    const current = this.get(id);
+  async update(
+    id: string,
+    patch: AnimeTrackerPatch,
+  ): Promise<AnimeTracker | undefined> {
+    const current = await this.get(id);
     if (!current) return undefined;
-    const next: AnimeTracker = {
-      ...current,
-      title: patch.title?.trim() || current.title,
-      imageUrl:
-        patch.imageUrl !== undefined
-          ? requireUrl(patch.imageUrl, "imageUrl")
-          : current.imageUrl,
-      kind: patch.kind !== undefined ? requireKind(patch.kind) : current.kind,
-      episode:
-        patch.episode !== undefined ? requireEpisode(patch.episode) : current.episode,
-      nextReleaseAt: patch.nextReleaseAt ?? current.nextReleaseAt,
-      status: patch.status ?? current.status,
-      lastNotifiedAt:
-        "lastNotifiedAt" in patch ? patch.lastNotifiedAt : current.lastNotifiedAt,
-      lastError: "lastError" in patch ? patch.lastError : current.lastError,
-      lastAttemptAt:
-        "lastAttemptAt" in patch ? patch.lastAttemptAt : current.lastAttemptAt,
-      clientId: "clientId" in patch ? patch.clientId : current.clientId,
-      updatedAt: Date.now(),
-    };
+    const next = applyTrackerPatch(current, patch);
     this.db
       .query(
         `UPDATE anime_trackers SET
@@ -282,15 +327,22 @@ export class AnimeStore {
     return next;
   }
 
-  delete(id: string): boolean {
+  async delete(id: string): Promise<boolean> {
     const result = this.db.query(`DELETE FROM anime_trackers WHERE id = ?`).run(id);
     return result.changes > 0;
   }
 }
 
-const animeStore = createSingleton(() => new AnimeStore());
+export { SqliteAnimeStore as AnimeStore };
 
-export function getAnimeStore(): AnimeStore {
+function createDefaultStore(): AnimeStoreApi {
+  if (config.redisUrl) return new ResilientAnimeStore();
+  return new SqliteAnimeStore(config.animeDbPath);
+}
+
+const animeStore = createSingleton<AnimeStoreApi>(createDefaultStore);
+
+export function getAnimeStore(): AnimeStoreApi {
   return animeStore.get();
 }
 

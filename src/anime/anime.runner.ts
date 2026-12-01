@@ -1,7 +1,11 @@
 import { getLogRing } from "../observability/log.ring";
 import { applyFireSuccess, unitLabel } from "./anime.schedule";
 import { sendAnimeEmail } from "./anime.mail";
-import { getAnimeStore, type AnimeStore, type AnimeTracker } from "./anime.store";
+import {
+  getAnimeStore,
+  type AnimeStoreApi,
+  type AnimeTracker,
+} from "./anime.store";
 
 export type AnimeMailer = (
   tracker: AnimeTracker,
@@ -13,7 +17,7 @@ export class AnimeRunner {
   private readonly logs = getLogRing();
 
   constructor(
-    private readonly store: AnimeStore = getAnimeStore(),
+    private readonly store: AnimeStoreApi = getAnimeStore(),
     private readonly mailer: AnimeMailer = sendAnimeEmail,
   ) {}
 
@@ -36,7 +40,7 @@ export class AnimeRunner {
     if (this.ticking) return;
     this.ticking = true;
     try {
-      for (const tracker of this.store.due()) {
+      for (const tracker of await this.store.due()) {
         await this.fireOne(tracker);
       }
     } finally {
@@ -49,7 +53,7 @@ export class AnimeRunner {
     try {
       const mail = await this.mailer(tracker);
       if (!mail.ok) {
-        this.store.update(tracker.id, {
+        await this.store.update(tracker.id, {
           lastError: mail.error.slice(0, 400),
           lastAttemptAt: now,
         });
@@ -64,7 +68,7 @@ export class AnimeRunner {
         return;
       }
 
-      this.store.update(tracker.id, applyFireSuccess(tracker, now));
+      await this.store.update(tracker.id, applyFireSuccess(tracker, now));
       const unit = unitLabel(tracker.kind);
       this.logs.append({
         kind: "job",
@@ -76,7 +80,7 @@ export class AnimeRunner {
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      this.store.update(tracker.id, {
+      await this.store.update(tracker.id, {
         lastError: message.slice(0, 400),
         lastAttemptAt: now,
       });
