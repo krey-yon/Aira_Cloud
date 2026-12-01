@@ -705,19 +705,17 @@ export function createRoutes(deps: AppDeps) {
       },
     },
     "/v1/anime-trackers": {
-      GET: (req: Request) => {
+      GET: async (req: Request) => {
         const denied = requireAuth(req); if (denied) return denied;
         const url = new URL(req.url);
         const status = url.searchParams.get("status") as AnimeTrackerStatus | null;
         const limit = Number(url.searchParams.get("limit") ?? 50);
-        const anime = getAnimeStore();
+        const trackers = await getAnimeStore().list({
+          status: status ?? undefined,
+          limit: Number.isFinite(limit) ? limit : 50,
+        });
         return json({
-          trackers: anime
-            .list({
-              status: status ?? undefined,
-              limit: Number.isFinite(limit) ? limit : 50,
-            })
-            .map(publicAnimeTracker),
+          trackers: trackers.map(publicAnimeTracker),
         });
       },
       POST: async (req: Request) => {
@@ -726,7 +724,7 @@ export function createRoutes(deps: AppDeps) {
         if (!parsed.ok) return parsed.response;
         const body = parsed.body;
         try {
-          const tracker = getAnimeStore().create({
+          const tracker = await getAnimeStore().create({
             title: body.title ?? "",
             imageUrl: body.imageUrl ?? "",
             releaseAt: body.releaseAt ?? "",
@@ -751,10 +749,10 @@ export function createRoutes(deps: AppDeps) {
       },
     },
     "/v1/anime-trackers/:id": {
-      GET: (req: Request) => {
+      GET: async (req: Request) => {
         const denied = requireAuth(req); if (denied) return denied;
         const id = (req as Request & { params: { id: string } }).params.id;
-        const tracker = getAnimeStore().get(id);
+        const tracker = await getAnimeStore().get(id);
         if (!tracker) return json({ error: "Not found" }, 404);
         return json({ tracker: publicAnimeTracker(tracker) });
       },
@@ -765,7 +763,7 @@ export function createRoutes(deps: AppDeps) {
         if (!parsed.ok) return parsed.response;
         const body = parsed.body;
         try {
-          const tracker = getAnimeStore().update(id, {
+          const tracker = await getAnimeStore().update(id, {
             title: body.title,
             imageUrl: body.imageUrl,
             kind: body.kind,
@@ -787,10 +785,10 @@ export function createRoutes(deps: AppDeps) {
           );
         }
       },
-      DELETE: (req: Request) => {
+      DELETE: async (req: Request) => {
         const denied = requireAuth(req); if (denied) return denied;
         const id = (req as Request & { params: { id: string } }).params.id;
-        if (!getAnimeStore().delete(id)) return json({ error: "Not found" }, 404);
+        if (!(await getAnimeStore().delete(id))) return json({ error: "Not found" }, 404);
         return json({ ok: true });
       },
     },
