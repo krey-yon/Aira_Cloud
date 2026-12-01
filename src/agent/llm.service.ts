@@ -40,6 +40,7 @@ export class LlmService {
     tools?: ToolSet;
     maxSteps?: number;
     hooks?: GenerateHooks;
+    prepareStep?: (ctx: { stepNumber: number }) => { instructions?: string } | undefined;
   }) {
     return generateText({
       model: this.model(),
@@ -47,6 +48,9 @@ export class LlmService {
       messages: params.messages,
       tools: params.tools,
       stopWhen: isStepCount(params.maxSteps ?? 5),
+      prepareStep: params.prepareStep
+        ? ({ stepNumber }) => params.prepareStep?.({ stepNumber })
+        : undefined,
       onStepFinish: (step) => {
         const thinking =
           (typeof step.reasoningText === "string" && step.reasoningText.trim()) ||
