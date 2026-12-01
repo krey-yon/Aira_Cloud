@@ -22,7 +22,7 @@ describe("scrapeWithFirecrawl", () => {
           metadata: { title: "T" },
         },
       }),
-    ) as typeof fetch;
+    ) as unknown as typeof fetch;
 
     const page = await scrapeWithFirecrawl("https://example.com", {
       maxCharacters: 5,
