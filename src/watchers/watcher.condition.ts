@@ -100,18 +100,18 @@ export function parseConditionsJson(raw: string | null | undefined): WatchCondit
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map((item) => {
-        if (!item || typeof item !== "object") return null;
-        const o = item as Record<string, unknown>;
-        if (typeof o.path !== "string" || typeof o.op !== "string") return null;
-        return {
+    return parsed.flatMap<WatchCondition>((item) => {
+      if (!item || typeof item !== "object") return [];
+      const o = item as Record<string, unknown>;
+      if (typeof o.path !== "string" || typeof o.op !== "string") return [];
+      return [
+        {
           path: o.path,
           op: o.op as ConditionOp,
-          value: typeof o.value === "string" ? o.value : undefined,
-        } satisfies WatchCondition;
-      })
-      .filter((c): c is WatchCondition => c != null);
+          ...(typeof o.value === "string" ? { value: o.value } : {}),
+        },
+      ];
+    });
   } catch {
     return [];
   }

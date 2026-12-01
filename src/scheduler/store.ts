@@ -107,7 +107,7 @@ export class SqliteTaskStore implements TaskStoreApi {
     limit?: number;
   }): Promise<ScheduledTask[]> {
     const clauses: string[] = [];
-    const params: unknown[] = [];
+    const params: string[] = [];
     if (opts?.status) {
       clauses.push("status = ?");
       params.push(opts.status);
