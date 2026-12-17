@@ -1,4 +1,5 @@
-import { sendWatcherEmail } from "../watchers/resend.mail";
+import { sendNotificationEmail } from "../mail/resend";
+import { buildVisitEmail } from "../mail/templates/visit.template";
 
 const regions = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
 
@@ -40,7 +41,7 @@ function sameSecret(a: string, b: string): boolean {
 export function createVisitHandler(
   origins: string,
   trustCloudflare: boolean,
-  send = sendWatcherEmail,
+  send = sendNotificationEmail,
   now = Date.now,
 ) {
   const allowed = new Set(origins.split(",").map(value => value.trim()).filter(Boolean));
@@ -64,16 +65,7 @@ export function createVisitHandler(
 
     const place = trustCloudflare ? location(request.headers) : "";
     const host = new URL(origin).host;
-    const title = place ? `Someone from ${place} visited ${host}` : `Someone visited ${host}`;
-    const result = await send({
-      title,
-      subject: title,
-      body: place ? `Approximate location: ${place}` : "Visitor location unavailable.",
-      observed: new Date(time).toLocaleString("en-IN", {
-        timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "long",
-      }),
-      resourceUrl: origin,
-    });
+    const result = await send(buildVisitEmail({ origin, place, time }));
     if (!result.ok) {
       console.warn("[visits] Resend delivery failed for", host);
       return respond(502);
@@ -133,7 +125,7 @@ function countryLabel(code: unknown): string {
  */
 export function createVisitIngestHandler(
   options: { origins: string; secret: string },
-  send = sendWatcherEmail,
+  send = sendNotificationEmail,
   now = Date.now,
 ) {
   const allowed = new Set(options.origins.split(",").map(value => value.trim()).filter(Boolean));
@@ -155,7 +147,7 @@ export function createVisitIngestHandler(
     if (!payload || typeof payload !== "object") return new Response(null, { status: 400 });
 
     const site = text(payload.site, 200);
-    if (!allowed.has(site) || !URL.canParse(site) || new URL(site).origin !== site) {
+    if (!allowed.has(site) || !/^https?:/.test(site) || !URL.canParse(site) || new URL(site).origin !== site) {
       return new Response(null, { status: 403 });
     }
     if (!withinLimits()) return new Response(null, { status: 429 });
@@ -187,26 +179,16 @@ export function createVisitIngestHandler(
     ].filter(Boolean).join(" on ");
     const deviceLine = [device, text(agent.device_type, 16)].filter(Boolean).join(" · ");
 
-    const title = place ? `Someone from ${place} visited ${host}` : `Someone visited ${host}`;
-    const lines = [
-      `Page: ${text(payload.path, 512) || "/"}`,
-      `Referrer: ${text(payload.referrer, 512) || "direct"}`,
-      deviceLine ? `Device: ${deviceLine}` : "",
-      `Approximate location: ${place || "unavailable"}${coords ? ` (${coords})` : ""}${
-        timezone ? ` · ${timezone}` : ""
-      }`,
-      text(payload.edge?.colo, 8) ? `Edge: Cloudflare ${text(payload.edge?.colo, 8)}` : "",
-    ].filter(Boolean);
-
-    const result = await send({
-      title,
-      subject: title,
-      body: lines.join("\n"),
-      observed: new Date(now()).toLocaleString("en-IN", {
-        timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "long",
-      }),
-      resourceUrl: site,
-    });
+    const colo = text(payload.edge?.colo, 8);
+    const result = await send(buildVisitEmail({
+      origin: site, place, time: now(), coords, timezone,
+      details: [
+        ["Page", text(payload.path, 512) || "/"],
+        ["Referrer", text(payload.referrer, 512) || "direct"],
+        ["Device", deviceLine],
+        ["Edge", colo ? `Cloudflare ${colo}` : ""],
+      ],
+    }));
     if (!result.ok) {
       console.warn("[visits] Resend delivery failed for", host);
       return new Response(null, { status: 502 });
