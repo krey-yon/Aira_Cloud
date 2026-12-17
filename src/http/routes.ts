@@ -35,7 +35,7 @@ import {
 } from "../anime/anime.store";
 import { parseReleaseAt } from "../anime/anime.schedule";
 import { canvasPage } from "../canvas/canvas-page";
-import { createVisitHandler } from "../visits/visits";
+import { createVisitHandler, createVisitIngestHandler } from "../visits/visits";
 import type { AppDeps } from "./deps";
 import { startJob } from "./ws";
 
@@ -117,6 +117,12 @@ export function createRoutes(deps: AppDeps) {
         process.env.VISIT_ORIGINS ?? "",
         process.env.VISIT_TRUST_CLOUDFLARE === "true",
       ),
+    },
+    "/v1/visits/ingest": {
+      POST: createVisitIngestHandler({
+        origins: process.env.VISIT_ORIGINS ?? "",
+        secret: config.visitSharedSecret,
+      }),
     },
     "/icons/icon16.png": Bun.file("./console/icons/icon16.png"),
     "/icons/icon48.png": Bun.file("./console/icons/icon48.png"),

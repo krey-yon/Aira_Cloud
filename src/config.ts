@@ -133,6 +133,8 @@ export const config = {
    * Falls back to Bun's default (`REDIS_URL` / localhost) when empty.
    */
   redisUrl: process.env.REDIS_URL ?? "",
+  /** Shared secret the aira-visits Worker sends to /v1/visits/ingest. */
+  visitSharedSecret: process.env.VISIT_SHARED_SECRET ?? "",
 } as const;
 
 /** Public site origin for canvas / console links (no trailing slash). */
