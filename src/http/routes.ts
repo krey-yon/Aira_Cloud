@@ -37,6 +37,7 @@ import { parseReleaseAt } from "../anime/anime.schedule";
 import { canvasPage } from "../canvas/canvas-page";
 import type { AppDeps } from "./deps";
 import { startJob } from "./ws";
+import { configuredVisitHandler } from "../visits/visits";
 
 type SkillWriteBody = {
   id?: string;
@@ -103,6 +104,17 @@ export function createRoutes(deps: AppDeps) {
 
   return {
     "/": consoleIndex,
+    "/visit.js": {
+      GET: () => new Response(Bun.file("./src/visits/tracker.js"), {
+        headers: {
+          "Content-Type": "application/javascript",
+          "Access-Control-Allow-Origin": "*",
+        },
+      }),
+    },
+    "/v1/visits": {
+      POST: configuredVisitHandler(),
+    },
     "/icons/icon16.png": Bun.file("./console/icons/icon16.png"),
     "/icons/icon48.png": Bun.file("./console/icons/icon48.png"),
     "/icons/icon128.png": Bun.file("./console/icons/icon128.png"),
