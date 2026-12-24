@@ -62,11 +62,11 @@ test("applyFireSuccess increments episode once and moves the schedule past now",
   expect(next.status).toBe("active");
 });
 
-test("create list update delete and due follow the calendar record", () => {
+test("create list update delete and due follow the calendar record", async () => {
   const { dir, store } = tempStore();
   try {
     const past = new Date(Date.now() - 2_000).toISOString();
-    const created = store.create({
+    const created = await store.create({
       title: " Frieren ",
       imageUrl: COVER,
       releaseAt: past,
@@ -83,49 +83,52 @@ test("create list update delete and due follow the calendar record", () => {
     expect(created.status).toBe("active");
     expect(created.nextReleaseAt).toBeLessThanOrEqual(Date.now());
 
-    expect(store.list().map((row) => row.id)).toEqual([created.id]);
-    expect(store.list({ status: "paused" })).toEqual([]);
-    expect(store.get(created.id)?.title).toBe("Frieren");
+    expect((await store.list()).map((row) => row.id)).toEqual([created.id]);
+    expect(await store.list({ status: "paused" })).toEqual([]);
+    expect((await store.get(created.id))?.title).toBe("Frieren");
 
-    const paused = store.update(created.id, { status: "paused", title: "Frieren: Beyond" });
+    const paused = await store.update(created.id, {
+      status: "paused",
+      title: "Frieren: Beyond",
+    });
     expect(paused?.title).toBe("Frieren: Beyond");
     expect(paused?.status).toBe("paused");
-    expect(store.due()).toEqual([]);
+    expect(await store.due()).toEqual([]);
 
-    store.update(created.id, { status: "active" });
-    expect(store.due().map((row) => row.id)).toEqual([created.id]);
+    await store.update(created.id, { status: "active" });
+    expect((await store.due()).map((row) => row.id)).toEqual([created.id]);
 
-    expect(store.delete(created.id)).toBe(true);
-    expect(store.get(created.id)).toBeUndefined();
-    expect(store.delete(created.id)).toBe(false);
-    expect(store.due()).toEqual([]);
+    expect(await store.delete(created.id)).toBe(true);
+    expect(await store.get(created.id)).toBeUndefined();
+    expect(await store.delete(created.id)).toBe(false);
+    expect(await store.due()).toEqual([]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("due skips a failed send for 5 minutes then retries the same episode", () => {
+test("due skips a failed send for 5 minutes then retries the same episode", async () => {
   const { dir, store } = tempStore();
   try {
-    const created = store.create({
+    const created = await store.create({
       title: "Solo Leveling",
       imageUrl: COVER,
       releaseAt: new Date(Date.now() - 1_000).toISOString(),
       kind: "manhwa",
     });
     expect(created.episode).toBe(1);
-    expect(store.due().map((row) => row.id)).toEqual([created.id]);
+    expect((await store.due()).map((row) => row.id)).toEqual([created.id]);
 
     const now = Date.now();
-    store.update(created.id, {
+    await store.update(created.id, {
       lastError: "Resend 500",
       lastAttemptAt: now,
     });
-    expect(store.due(now)).toEqual([]);
-    expect(store.due(now + RETRY_AFTER_MS + 1).map((row) => row.id)).toEqual([
+    expect(await store.due(now)).toEqual([]);
+    expect((await store.due(now + RETRY_AFTER_MS + 1)).map((row) => row.id)).toEqual([
       created.id,
     ]);
-    expect(store.get(created.id)?.episode).toBe(1);
+    expect((await store.get(created.id))?.episode).toBe(1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -135,7 +138,7 @@ test("runner sends once on catch-up, advances weekly, and delays retries without
   const { dir, store } = tempStore();
   try {
     const t = Date.now() - 3 * WEEK_MS;
-    const created = store.create({
+    const created = await store.create({
       title: "Dandadan",
       imageUrl: COVER,
       releaseAt: new Date(t).toISOString(),
@@ -149,22 +152,22 @@ test("runner sends once on catch-up, advances weekly, and delays retries without
     });
 
     await runner.tick();
-    const afterFail = store.get(created.id)!;
+    const afterFail = (await store.get(created.id))!;
     expect(calls).toBe(1);
     expect(afterFail.episode).toBe(5);
     expect(afterFail.lastError).toBe("Resend down");
     expect(afterFail.status).toBe("active");
-    expect(store.due()).toEqual([]);
+    expect(await store.due()).toEqual([]);
 
     afterFail.lastAttemptAt = Date.now() - RETRY_AFTER_MS - 1;
-    store.update(created.id, { lastAttemptAt: afterFail.lastAttemptAt });
+    await store.update(created.id, { lastAttemptAt: afterFail.lastAttemptAt });
     await runner.tick();
-    const afterOk = store.get(created.id)!;
+    const afterOk = (await store.get(created.id))!;
     expect(calls).toBe(2);
     expect(afterOk.episode).toBe(6);
     expect(afterOk.lastError).toBeUndefined();
     expect(afterOk.nextReleaseAt).toBeGreaterThan(Date.now());
-    expect(store.due()).toEqual([]);
+    expect(await store.due()).toEqual([]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

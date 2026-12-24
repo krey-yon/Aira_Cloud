@@ -47,7 +47,7 @@ export const createAnimeTrackerTool = tool({
   }),
   execute: async (input) => {
     try {
-      const tracker = getAnimeStore().create({
+      const tracker = await getAnimeStore().create({
         title: input.title,
         imageUrl: input.imageUrl,
         releaseAt: input.releaseAt,
@@ -73,7 +73,7 @@ export const listAnimeTrackersTool = tool({
     limit: z.number().int().positive().max(100).optional(),
   }),
   execute: async ({ status, limit }) => {
-    const trackers = getAnimeStore().list({
+    const trackers = await getAnimeStore().list({
       status,
       limit: limit ?? 20,
       ...(getRequestContext().clientId
@@ -102,9 +102,9 @@ export const updateAnimeTrackerTool = tool({
   execute: async (input) => {
     try {
       const store = getAnimeStore();
-      const current = store.get(input.id);
+      const current = await store.get(input.id);
       if (!current) return { ok: false, error: "Not found" };
-      const tracker = store.update(input.id, {
+      const tracker = await store.update(input.id, {
         title: input.title,
         imageUrl: input.imageUrl,
         kind: input.kind,
@@ -129,7 +129,7 @@ export const deleteAnimeTrackerTool = tool({
     id: z.string().describe("Tracker id from create_anime_tracker / list_anime_trackers"),
   }),
   execute: async ({ id }) => {
-    const ok = getAnimeStore().delete(id);
+    const ok = await getAnimeStore().delete(id);
     return ok ? { ok: true, deleted: id } : { ok: false, error: "Not found" };
   },
 });
