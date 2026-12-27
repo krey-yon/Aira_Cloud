@@ -7,8 +7,6 @@ function runTracker(options: {
   pathname?: string;
   language?: string;
   timezone?: string;
-  width?: number;
-  height?: number;
 } = {}) {
   const values = new Map<string, string>();
   const storage = {
@@ -29,14 +27,13 @@ function runTracker(options: {
     return { ok: true };
   };
   const execute = new Function(
-    "document", "sessionStorage", "fetch", "location", "navigator", "Intl", "screen",
+    "document", "sessionStorage", "fetch", "location", "navigator", "Intl",
     trackerScript,
   );
   return {
     load: () => execute(document, storage, fetch,
       { pathname: (options.pathname ?? "/pricing?email=private#details").split(/[?#]/, 1)[0] },
-      { language: options.language ?? "en-GB" }, intl,
-      { width: options.width ?? 1440, height: options.height ?? 900 }),
+      { language: options.language ?? "en-GB" }, intl),
     calls,
     values,
   };
@@ -58,8 +55,6 @@ test("tracker sends bounded, privacy-safe visit metadata once per active tab ses
     referrer: "source.example",
     language: "en-GB",
     timezone: "Asia/Kolkata",
-    width: 1440,
-    height: 900,
   });
 });
 
@@ -74,14 +69,12 @@ test("tracker drops query and fragment from path and rejects non-web referrers",
   expect(body.referrer).toBe("");
 });
 
-test("tracker caps strings and sends only pathname, hostname, and screen dimensions", () => {
+test("tracker caps strings and sends only pathname, hostname, language and time zone", () => {
   const tracker = runTracker({
     pathname: `/${"p".repeat(3000)}?secret=abc`,
     referrer: `https://${"r".repeat(300)}.example/private?secret=abc`,
     language: "x".repeat(100),
     timezone: "z".repeat(100),
-    width: 0,
-    height: 0,
   });
   tracker.load();
   const body = JSON.parse(String(tracker.calls[0]![1].body));
@@ -89,6 +82,5 @@ test("tracker caps strings and sends only pathname, hostname, and screen dimensi
   expect(body.referrer).toHaveLength(253);
   expect(body.language).toHaveLength(35);
   expect(body.timezone).toHaveLength(64);
-  expect(body.width).toBe(0);
-  expect(body.height).toBe(0);
+  expect(Object.keys(body).sort()).toEqual(["language", "path", "referrer", "timezone"]);
 });

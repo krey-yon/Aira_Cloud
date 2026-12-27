@@ -4,13 +4,27 @@ function display(value: unknown, pattern: RegExp) {
   return typeof value === "string" && pattern.test(value) ? value : "";
 }
 
+function deviceKind(type?: string, osName?: string) {
+  if (type === "mobile") return "Mobile";
+  if (type === "tablet") return "Tablet";
+  if (type === "tv") return "TV";
+  if (type === "console") return "Console";
+  if (type === "desktop") {
+    if (/mac/i.test(osName ?? "")) return "MacBook";
+    if (/chrome ?os/i.test(osName ?? "")) return "Chromebook";
+    return "Laptop / desktop";
+  }
+  return "";
+}
+
 export async function visitDetails(request: Request): Promise<[string, string][]> {
   const rows: [string, string][] = [];
   const ua = request.headers.get("user-agent");
   if (ua && ua.length <= 1024) {
     const { browser, os, platform } = Bowser.parse(ua);
-    const names = [platform.type, os.name, browser.name].filter(name =>
-      display(name, /^[\w .()+-]{1,48}$/));
+    const kind = deviceKind(platform.type, os.name);
+    const names = [kind, os.name, browser.name].filter(name =>
+      display(name, /^[\w ./()+-]{1,48}$/));
     if (names.length) rows.push(["Device", names.join(" · ")]);
   }
   if (!request.body) return rows;
@@ -39,9 +53,6 @@ export async function visitDetails(request: Request): Promise<[string, string][]
     if (host) rows.push(["Referrer", host]);
     if (lang) rows.push(["Language", lang]);
     if (zone) rows.push(["Time zone", zone]);
-    if ([data.width, data.height].every(n => Number.isInteger(n) && n > 0 && n <= 32768)) {
-      rows.push(["Screen", data.width + " × " + data.height]);
-    }
   } catch {
     // Optional metadata must never prevent a visit alert.
   }
