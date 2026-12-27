@@ -17,6 +17,9 @@
   },
   "dependencies": {
     "ai": "^7.0.89",
+    "bowser": "^2.15.1",
+    "ipaddr.js": "^2.5.0",
+    "maxmind": "^5.1.1",
     "motion": "^13.2.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

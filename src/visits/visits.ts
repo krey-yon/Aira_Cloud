@@ -1,19 +1,30 @@
+import type { CityResponse } from "maxmind";
 import { sendNotificationEmail } from "../mail/resend";
 import { buildVisitEmail } from "../mail/templates/visit.template";
+import { createGeoLookup, visitorIp } from "./geo";
+import { visitDetails } from "./details";
 
 const regions = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
 
-function location(headers: Headers) {
-  const code = headers.get("cf-ipcountry")?.toUpperCase() ?? "";
-  const country = /^[A-Z]{2}$/.test(code) && code !== "XX" ? regions.of(code) : undefined;
-  let city = headers.get("cf-ipcity") ?? "";
-  try {
-    city = decodeURIComponent(city);
-  } catch {
-    city = "";
+function placeName(value?: string) {
+  return value && /^[\p{L}\p{M} .’'()-]{1,80}$/u.test(value) ? value.trim() : "";
+}
+
+function location(headers: Headers, trusted: boolean, record?: CityResponse | null) {
+  const cf = trusted ? headers.get("cf-ipcountry")?.toUpperCase() : "";
+  const dbCode = record?.country?.iso_code;
+  const code = cf && /^[A-Z]{2}$/.test(cf) && cf !== "XX" && regions.of(cf) ? cf : dbCode;
+  const country = code && /^[A-Z]{2}$/.test(code) ? regions.of(code) : "";
+  let city = "";
+  if (trusted) {
+    try {
+      city = placeName(decodeURIComponent(headers.get("cf-ipcity") ?? ""));
+    } catch { /* malformed header */ }
   }
-  if (!/^[\p{L}\p{M} .’'()-]{1,80}$/u.test(city)) city = "";
-  return [city.trim(), country].filter(Boolean).join(", ");
+  const compatible = !city && (!code || code === dbCode);
+  const region = compatible ? placeName(record?.subdivisions?.[0]?.names?.en) : "";
+  if (compatible) city = placeName(record?.city?.names?.en);
+  return [...new Set([city, region, country].filter(Boolean))].join(", ");
 }
 
 /** Sliding-window limiter: bounds Resend attempts per process (10/min, 60/h). */
@@ -38,15 +49,24 @@ function sameSecret(a: string, b: string): boolean {
   return diff === 0;
 }
 
+export function configuredVisitHandler() {
+  const origins = process.env.VISIT_ORIGINS ?? "";
+  return createVisitHandler(origins, process.env.VISIT_TRUST_CLOUDFLARE === "true",
+    sendNotificationEmail, Date.now, origins.trim() ? createGeoLookup(process.env) : undefined,
+    Number(process.env.VISIT_TRUSTED_PROXY_HOPS ?? 0));
+}
+
 export function createVisitHandler(
   origins: string,
   trustCloudflare: boolean,
   send = sendNotificationEmail,
   now = Date.now,
+  lookup?: (ip: string) => CityResponse | null | undefined,
+  proxyHops = 0,
 ) {
   const allowed = new Set(origins.split(",").map(value => value.trim()).filter(Boolean));
   const withinLimits = createLimiter(now);
-  return async (request: Request) => {
+  return async (request: Request, server?: { requestIP(req: Request): { address: string } | null }) => {
     const origin = request.headers.get("Origin") ?? "";
     if (!allowed.has(origin) || !/^https?:\/\//.test(origin) || !URL.canParse(origin)
         || new URL(origin).origin !== origin) {
@@ -63,9 +83,17 @@ export function createVisitHandler(
       return respond(429);
     }
 
-    const place = trustCloudflare ? location(request.headers) : "";
+    const ip = visitorIp(request.headers, server?.requestIP(request)?.address, trustCloudflare, proxyHops);
+    let record;
+    try {
+      if (ip) record = lookup?.(ip);
+    } catch {
+      console.warn("[visits] Local city lookup failed");
+    }
+    const place = location(request.headers, trustCloudflare, record);
+    const details = await visitDetails(request);
     const host = new URL(origin).host;
-    const result = await send(buildVisitEmail({ origin, place, time }));
+    const result = await send(buildVisitEmail({ origin, place, time, details }));
     if (!result.ok) {
       console.warn("[visits] Resend delivery failed for", host);
       return respond(502);
@@ -107,7 +135,7 @@ function text(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
-function placeName(value: unknown): string {
+function placeText(value: unknown): string {
   const name = text(value, 80);
   return /^[\p{L}\p{M} .’'()-]{1,80}$/u.test(name) ? name : "";
 }
@@ -155,7 +183,7 @@ export function createVisitIngestHandler(
     const visitor = payload.visitor ?? {};
     const agent = payload.agent ?? {};
     const host = new URL(site).host;
-    const place = [placeName(visitor.city), placeName(visitor.region), countryLabel(visitor.country)]
+    const place = [placeText(visitor.city), placeText(visitor.region), countryLabel(visitor.country)]
       .filter(Boolean)
       .join(", ");
     const timezone =

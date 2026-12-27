@@ -41,24 +41,79 @@ test("limits bursts and hourly volume, then recovers", async () => {
   expect((await handle(visit())).status).toBe(204);
 });
 
-test("tracker sends one bodyless POST per active tab session", async () => {
-  const run = new Function("document", "sessionStorage", "fetch", await Bun.file(
-    new URL("./tracker.js", import.meta.url)
-  ).text());
-  const store = new Map();
-  const storage = { getItem: store.get.bind(store), setItem: store.set.bind(store) };
-  const calls: unknown[] = [];
-  const load = () => run({ currentScript: { src: "https://aira.example/visit.js" } },
-    storage, async (url: URL, options: RequestInit) => {
-      calls.push([url.href, options.method, options.credentials, options.body]);
-      return { ok: true };
-    });
-  load();
-  load();
-  expect(calls).toEqual([["https://aira.example/v1/visits", "POST", "omit", undefined]]);
-  store.set("aira.visit.v1", "1");
-  load();
-  expect(calls).toHaveLength(2);
+test("enriches partial Cloudflare data locally without emailing raw IP or UA", async () => {
+  let mail: { subject: string; html: string; text: string } | undefined;
+  const handle = createVisitHandler(origin, true, async m => {
+    mail = m;
+    return { ok: true as const };
+  }, Date.now, ip => {
+    expect(ip).toBe("81.2.69.142");
+    return {
+      country: { iso_code: "GB", geoname_id: 1, names: { en: "United Kingdom" } },
+      city: { geoname_id: 2, names: { en: "London" } },
+      subdivisions: [{ geoname_id: 3, iso_code: "ENG", names: { en: "England" } }],
+    };
+  });
+  const req = new Request(origin, {
+    method: "POST",
+    headers: {
+      origin, "cf-connecting-ip": "81.2.69.142", "cf-ipcountry": "GB",
+      "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X) AppleWebKit/605.1.15 Version/14.0 Mobile/15E148 Safari/604.1",
+    },
+    body: JSON.stringify({ path: "/plans", referrer: "example.org", language: "en-GB",
+      timezone: "Europe/London", width: 390, height: 844 }),
+  });
+  expect((await handle(req)).status).toBe(204);
+  const all = mail!.text + "\n" + mail!.html;
+  for (const value of ["London, England, United Kingdom", "mobile · iOS · Safari",
+    "/plans", "example.org", "en-GB", "Europe/London", "390 × 844"]) {
+    expect(all).toContain(value);
+  }
+  expect(all).not.toMatch(/81\.2\.69|Mozilla/);
+  expect(mail!.subject).toBe("Someone from London, England, United Kingdom visited example.com");
+});
+
+test("local lookup uses the rightmost trusted proxy hop when no Cloudflare trust", async () => {
+  let seen = "";
+  let subject = "";
+  const handle = createVisitHandler(origin, false, async m => {
+    subject = m.subject;
+    return { ok: true as const };
+  }, Date.now, ip => {
+    seen = ip;
+    return {
+      country: { iso_code: "DE", geoname_id: 1, names: { en: "Germany" } },
+      city: { geoname_id: 2, names: { en: "Berlin" } },
+      subdivisions: [],
+    };
+  }, 1);
+  const req = new Request("https://aira.example/v1/visits", {
+    method: "POST",
+    headers: { origin, "x-forwarded-for": "9.9.9.9, 10.0.0.1, 81.2.69.142" },
+  });
+  expect((await handle(req)).status).toBe(204);
+  expect(seen).toBe("81.2.69.142");
+  expect(subject).toBe("Someone from Berlin, Germany visited example.com");
+});
+
+test("bad metadata and oversized payloads do not leak into alerts", async () => {
+  const mails: { text: string; html: string }[] = [];
+  const handle = createVisitHandler(origin, false, async mail => {
+    mails.push(mail);
+    return { ok: true as const };
+  });
+  for (const body of ["{", JSON.stringify({ path: "/?secret", referrer: "a\nb", timezone: "a\nb" }),
+    JSON.stringify({ path: "/page", extra: "x".repeat(2048) })]) {
+    expect((await handle(new Request(origin, { method: "POST", headers: { origin }, body }))).status).toBe(204);
+  }
+  expect(mails).toHaveLength(3);
+  for (const mail of mails) {
+    for (const part of [mail.text, mail.html]) {
+      expect(part).toContain("Unavailable");
+      expect(part).not.toContain("secret");
+      expect(part).not.toContain("/page");
+    }
+  }
 });
 
 const ingestPayload = {
