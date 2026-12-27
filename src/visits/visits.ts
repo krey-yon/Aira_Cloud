@@ -11,12 +11,6 @@ function placeName(value?: string) {
   return value && /^[\p{L}\p{M} .’'()-]{1,80}$/u.test(value) ? value.trim() : "";
 }
 
-export type VisitGranularity = "city" | "region" | "country";
-
-export function zoomForGranularity(granularity: VisitGranularity) {
-  return granularity === "city" ? 11 : granularity === "region" ? 7 : 4;
-}
-
 function location(headers: Headers, trusted: boolean, record?: CityResponse | null) {
   const cf = trusted ? headers.get("cf-ipcountry")?.toUpperCase() : "";
   const dbCode = record?.country?.iso_code;
@@ -33,20 +27,7 @@ function location(headers: Headers, trusted: boolean, record?: CityResponse | nu
   const dbCity = placeName(record?.city?.names?.en);
   const region = compatible ? placeName(record?.subdivisions?.[0]?.names?.en) : "";
   if (compatible) city = dbCity;
-  const place = [...new Set([city, region, country].filter(Boolean))].join(", ");
-  const granularity: VisitGranularity | undefined =
-    city ? "city" : region ? "region" : country ? "country" : undefined;
-  const lat = record?.location?.latitude;
-  const lon = record?.location?.longitude;
-  const dbCountryMatches = !code || dbCode === code;
-  const cityMatches = !cfCity || cfCity.toLocaleLowerCase() === dbCity.toLocaleLowerCase();
-  const map = granularity && dbCountryMatches && cityMatches
-    && typeof lat === "number" && typeof lon === "number"
-    && Number.isFinite(lat) && Number.isFinite(lon)
-    && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
-    ? { latitude: lat, longitude: lon, zoom: zoomForGranularity(granularity) }
-    : undefined;
-  return { place, granularity, map };
+  return [...new Set([city, region, country].filter(Boolean))].join(", ");
 }
 
 /** Sliding-window limiter: bounds Resend attempts per process (10/min, 60/h). */
@@ -113,18 +94,16 @@ export function createVisitHandler(
     } catch {
       console.warn("[visits] Local city lookup failed");
     }
-    const geo = location(request.headers, trustCloudflare, record);
+    const place = location(request.headers, trustCloudflare, record);
     const details = await visitDetails(request);
     const host = new URL(origin).host;
     const visit = tracker && ip
       ? tracker.record({ site: host, visitor: tracker.hash(ip), at: time })
       : undefined;
     const result = await send(buildVisitEmail({
-      origin, place: geo.place, time, details,
+      origin, place, time, details,
       visitNumber: visit?.visitNumber,
       previousVisits: visit?.previousVisits,
-      granularity: geo.granularity,
-      map: geo.map,
     }));
     if (!result.ok) {
       console.warn("[visits] Resend delivery failed for", host);
@@ -215,12 +194,9 @@ export function createVisitIngestHandler(
     const visitor = payload.visitor ?? {};
     const agent = payload.agent ?? {};
     const host = new URL(site).host;
-    const cityName = placeText(visitor.city);
-    const regionName = placeText(visitor.region);
-    const countryName = countryLabel(visitor.country);
-    const place = [cityName, regionName, countryName].filter(Boolean).join(", ");
-    const granularity: VisitGranularity | undefined =
-      cityName ? "city" : regionName ? "region" : countryName ? "country" : undefined;
+    const place = [placeText(visitor.city), placeText(visitor.region), countryLabel(visitor.country)]
+      .filter(Boolean)
+      .join(", ");
     const timezone =
       typeof visitor.timezone === "string" && /^[A-Za-z0-9_+\-/]{1,64}$/.test(visitor.timezone)
         ? visitor.timezone
@@ -242,9 +218,6 @@ export function createVisitIngestHandler(
     ].filter(Boolean).join(" on ");
     const deviceLine = [device, text(agent.device_type, 16)].filter(Boolean).join(" · ");
 
-    const map = granularity && lat !== null && lon !== null
-      ? { latitude: lat, longitude: lon, zoom: zoomForGranularity(granularity) }
-      : undefined;
     const colo = text(payload.edge?.colo, 8);
     const at = now();
     const ipHash = text(visitor.ip_hash, 128);
@@ -255,7 +228,6 @@ export function createVisitIngestHandler(
       origin: site, place, time: at, coords, timezone,
       visitNumber: visit?.visitNumber,
       previousVisits: visit?.previousVisits,
-      granularity, map,
       details: [
         ["Page", text(payload.path, 512) || "/"],
         ["Referrer", text(payload.referrer, 512) || "direct"],

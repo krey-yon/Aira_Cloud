@@ -44,21 +44,3 @@ test("first visit keeps the original wording and ordinal handles teens", () => {
   });
   expect(eleventh.subject).toBe("Someone revisited xelio.me for the 11th time");
 });
-
-test("map panel centers at the granularity zoom and escapes newlines safely", () => {
-  const { html, text } = buildVisitEmail({
-    origin: "https://xelio.me",
-    place: "London, England, United Kingdom",
-    time: Date.UTC(2026, 11, 27, 12, 0),
-    granularity: "city",
-    map: { latitude: 51.5074, longitude: -0.1278, zoom: 11 },
-  });
-  expect(html).toContain("static-maps.yandex.ru/1.x/");
-  expect(html).toContain("ll=-0.1278,51.5074");
-  expect(html).toContain("z=11");
-  expect(html).toContain("pt=-0.1278,51.5074,pm2rdm");
-  expect(html).toContain("City-level match");
-  expect(html).toContain("openstreetmap.org/?mlat=51.5074&amp;mlon=-0.1278");
-  expect(text).toContain("Map: https://www.openstreetmap.org/?mlat=51.5074");
-  expect(text).toContain("(City-level match)");
-});

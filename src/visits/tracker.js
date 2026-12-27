@@ -29,8 +29,6 @@
     referrer,
     language: limit(navigator.language, 35),
     timezone,
-    width: Number.isFinite(screen.width) ? screen.width : 0,
-    height: Number.isFinite(screen.height) ? screen.height : 0,
   };
 
   fetch(endpoint, {

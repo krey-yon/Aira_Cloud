@@ -64,44 +64,20 @@ test("enriches partial Cloudflare data locally without emailing raw IP or UA", a
       "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X) AppleWebKit/605.1.15 Version/14.0 Mobile/15E148 Safari/604.1",
     },
     body: JSON.stringify({ path: "/plans", referrer: "example.org", language: "en-GB",
-      timezone: "Europe/London", width: 390, height: 844 }),
+      timezone: "Europe/London" }),
   });
   expect((await handle(req)).status).toBe(204);
   const all = mail!.text + "\n" + mail!.html;
-  for (const value of ["London, England, United Kingdom", "mobile · iOS · Safari",
-    "/plans", "example.org", "en-GB", "Europe/London", "390 × 844"]) {
+  for (const value of ["London, England, United Kingdom", "Mobile · iOS · Safari",
+    "/plans", "example.org", "en-GB", "Europe/London"]) {
     expect(all).toContain(value);
   }
   expect(all).not.toMatch(/81\.2\.69|Mozilla/);
+  expect(all).not.toContain("Screen:");
+  expect(mail!.html).not.toContain("static-maps");
+  expect(mail!.text).not.toContain("Open website");
+  expect(mail!.html).not.toContain(">Open website");
   expect(mail!.subject).toBe("Someone from London, England, United Kingdom visited example.com");
-  expect(mail!.html).toContain("static-maps.yandex.ru/1.x/");
-  expect(mail!.html).toContain("ll=-0.1278,51.5074");
-  expect(mail!.html).toContain("z=11");
-  expect(mail!.html).toContain("City-level match");
-});
-
-test("map zoom follows the smallest location level available", async () => {
-  const cases = [
-    { subdivisions: [{ geoname_id: 1, iso_code: "MH", names: { en: "Maharashtra" } }], zoom: 7, label: "Region-level match" },
-    { country: { iso_code: "IN", geoname_id: 1, names: { en: "India" } }, zoom: 4, label: "Country-level match" },
-  ];
-  for (const entry of cases) {
-    let html = "";
-    const handle = createVisitHandler(origin, false, async m => {
-      html = m.html;
-      return { ok: true as const };
-    }, Date.now, ip => {
-      expect(ip).toBe("81.2.69.142");
-      return { ...entry, country: entry.country ?? { iso_code: "IN", geoname_id: 2, names: { en: "India" } },
-        location: { latitude: 19.076, longitude: 72.8777 } } as unknown as CityResponse;
-    }, 1);
-    const req = new Request("https://aira.example/v1/visits", {
-      method: "POST", headers: { origin, "x-forwarded-for": "81.2.69.142" },
-    });
-    expect((await handle(req)).status).toBe(204);
-    expect(html).toContain(`z=${entry.zoom}`);
-    expect(html).toContain(entry.label);
-  }
 });
 
 test("repeat visits from the same network become revisits with previous times", async () => {
@@ -246,11 +222,10 @@ test("visit alerts render the correct site, location and India time in both form
     const site = "https://" + host;
     const handle = createVisitHandler(site, true, async ({ html, text }) => {
       for (const part of [html, text]) {
-        expect(part).toContain(site);
+        expect(part).toContain(host);
         expect(part).toContain("São Paulo, Brazil");
         expect(part).toContain("18 Dec 2026 · 1:30 AM IST");
       }
-      expect(html).toContain(`href="${site}"`);
       return { ok: true };
     }, () => Date.UTC(2026, 11, 17, 20));
     expect((await handle(visit(site))).status).toBe(204);
