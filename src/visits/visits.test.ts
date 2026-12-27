@@ -1,5 +1,7 @@
+import type { CityResponse } from "maxmind";
 import { expect, test } from "bun:test";
 import { createVisitHandler, createVisitIngestHandler } from "./visits";
+import { createVisitTracker } from "./history";
 
 const origin = "https://example.com";
 function visit(site = origin, city = "S%C3%A3o%20Paulo") {
@@ -52,7 +54,8 @@ test("enriches partial Cloudflare data locally without emailing raw IP or UA", a
       country: { iso_code: "GB", geoname_id: 1, names: { en: "United Kingdom" } },
       city: { geoname_id: 2, names: { en: "London" } },
       subdivisions: [{ geoname_id: 3, iso_code: "ENG", names: { en: "England" } }],
-    };
+      location: { latitude: 51.5074, longitude: -0.1278 },
+    } as unknown as CityResponse;
   });
   const req = new Request(origin, {
     method: "POST",
@@ -71,6 +74,64 @@ test("enriches partial Cloudflare data locally without emailing raw IP or UA", a
   }
   expect(all).not.toMatch(/81\.2\.69|Mozilla/);
   expect(mail!.subject).toBe("Someone from London, England, United Kingdom visited example.com");
+  expect(mail!.html).toContain("static-maps.yandex.ru/1.x/");
+  expect(mail!.html).toContain("ll=-0.1278,51.5074");
+  expect(mail!.html).toContain("z=11");
+  expect(mail!.html).toContain("City-level match");
+});
+
+test("map zoom follows the smallest location level available", async () => {
+  const cases = [
+    { subdivisions: [{ geoname_id: 1, iso_code: "MH", names: { en: "Maharashtra" } }], zoom: 7, label: "Region-level match" },
+    { country: { iso_code: "IN", geoname_id: 1, names: { en: "India" } }, zoom: 4, label: "Country-level match" },
+  ];
+  for (const entry of cases) {
+    let html = "";
+    const handle = createVisitHandler(origin, false, async m => {
+      html = m.html;
+      return { ok: true as const };
+    }, Date.now, ip => {
+      expect(ip).toBe("81.2.69.142");
+      return { ...entry, country: entry.country ?? { iso_code: "IN", geoname_id: 2, names: { en: "India" } },
+        location: { latitude: 19.076, longitude: 72.8777 } } as unknown as CityResponse;
+    }, 1);
+    const req = new Request("https://aira.example/v1/visits", {
+      method: "POST", headers: { origin, "x-forwarded-for": "81.2.69.142" },
+    });
+    expect((await handle(req)).status).toBe(204);
+    expect(html).toContain(`z=${entry.zoom}`);
+    expect(html).toContain(entry.label);
+  }
+});
+
+test("repeat visits from the same network become revisits with previous times", async () => {
+  const tracker = createVisitTracker(":memory:", "secret");
+  let time = Date.UTC(2026, 11, 27, 10, 0);
+  const mails: { subject: string; html: string; text: string }[] = [];
+  const handle = createVisitHandler(origin, true, async mail => {
+    mails.push(mail);
+    return { ok: true as const };
+  }, () => time, undefined, 0, tracker);
+  const req = () => new Request("https://aira.example/v1/visits", {
+    method: "POST",
+    headers: { origin, "cf-connecting-ip": "81.2.69.142", "cf-ipcountry": "IN" },
+  });
+  expect((await handle(req())).status).toBe(204);
+  time += 2 * 3_600_000;
+  expect((await handle(req())).status).toBe(204);
+  expect((await handle(req())).status).toBe(204);
+  expect(mails[0]!.subject).toBe("Someone from India visited example.com");
+  expect(mails[0]!.text).toContain("Visit number: first visit");
+  expect(mails[1]!.subject).toBe("Someone from India revisited example.com for the 2nd time");
+  expect(mails[1]!.text).toContain("Visit number: 2nd visit (returning visitor)");
+  expect(mails[1]!.text).toContain("27 Dec 2026 · 3:30 PM IST");
+  expect(mails[1]!.html).toContain("Previous visit");
+  expect(mails[2]!.subject).toBe("Someone from India revisited example.com for the 3rd time");
+  expect(mails[2]!.html).toContain("REVISIT #3");
+  expect(mails[2]!.text).toContain("Previous visits:");
+  expect(mails[2]!.text).toContain("27 Dec 2026 · 5:30 PM IST");
+  expect(mails[2]!.text).not.toContain("81.2.69.142");
+  expect(mails[2]!.html).not.toContain("81.2.69.142");
 });
 
 test("local lookup uses the rightmost trusted proxy hop when no Cloudflare trust", async () => {

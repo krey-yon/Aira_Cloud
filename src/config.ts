@@ -135,6 +135,15 @@ export const config = {
   redisUrl: process.env.REDIS_URL ?? "",
   /** Shared secret the aira-visits Worker sends to /v1/visits/ingest. */
   visitSharedSecret: process.env.VISIT_SHARED_SECRET ?? "",
+  /** SQLite path for visit history used for revisit counts. */
+  visitDbPath:
+    process.env.VISIT_DB ??
+    `${process.cwd()}/data/visits.sqlite`,
+  /** Keyed hashing secret for visit history visitor IDs. */
+  visitHashSecret:
+    process.env.VISIT_HASH_SECRET ??
+    process.env.CLOUD_TOKEN ??
+    "aira-visits",
 } as const;
 
 /** Public site origin for canvas / console links (no trailing slash). */

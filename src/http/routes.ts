@@ -36,6 +36,7 @@ import {
 import { parseReleaseAt } from "../anime/anime.schedule";
 import { canvasPage } from "../canvas/canvas-page";
 import { configuredVisitHandler, createVisitIngestHandler } from "../visits/visits";
+import { getVisitTracker } from "../visits/history";
 import type { AppDeps } from "./deps";
 import { startJob } from "./ws";
 
@@ -119,6 +120,7 @@ export function createRoutes(deps: AppDeps) {
       POST: createVisitIngestHandler({
         origins: process.env.VISIT_ORIGINS ?? "",
         secret: config.visitSharedSecret,
+        tracker: getVisitTracker(),
       }),
     },
     "/icons/icon16.png": Bun.file("./console/icons/icon16.png"),
